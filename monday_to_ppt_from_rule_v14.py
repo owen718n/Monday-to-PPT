@@ -424,12 +424,49 @@ class PPTBuilder:
             pass
         return None
 
+    def _resolve_box_color_rgb(self, shape) -> Optional[RGBColor]:
+        rgb = self._get_shape_color_rgb(shape)
+        if rgb is not None:
+            return rgb
+        if hasattr(shape, "shapes"):
+            for child in shape.shapes:
+                rgb = self._get_shape_color_rgb(child)
+                if rgb is not None:
+                    return rgb
+        return None
+
     def _force_text_color(self, shape, rgb: RGBColor):
         if not hasattr(shape, "text_frame"):
             return
         for p in shape.text_frame.paragraphs:
             for r in p.runs:
                 r.font.color.rgb = rgb
+
+    def _resize_box_width_for_single_line(self, shape, text: str, min_padding_emus: int = 200000):
+        if not hasattr(shape, "text_frame"):
+            return
+        tf = shape.text_frame
+        tf.word_wrap = False
+
+        if not text:
+            return
+
+        font_pt = None
+        if tf.paragraphs and tf.paragraphs[0].runs and tf.paragraphs[0].runs[0].font.size:
+            font_pt = tf.paragraphs[0].runs[0].font.size.pt
+        if font_pt is None:
+            font_pt = 14
+
+        # Heuristic width estimation for latin/number-heavy labels.
+        # 1 pt ~= 12700 EMU; average glyph width ~= 0.55 * font size.
+        est_char_emu = int(font_pt * 12700 * 0.55)
+        required_width = max(shape.width, len(text) * est_char_emu + min_padding_emus)
+        if required_width <= shape.width:
+            return
+
+        old_right = shape.left + shape.width
+        shape.width = required_width
+        shape.left = old_right - shape.width
 
     def build(self, data: RenderData, output_path: str):
         # Title
@@ -444,20 +481,21 @@ class PPTBuilder:
         self._center_text_box(sb1)
 
         sb2 = self.shape("small_box_2_no")
-        sb2_rgb = self._get_shape_color_rgb(sb2)
+        sb2_rgb = self._resolve_box_color_rgb(sb2)
         self.set_text_keep_style(sb2, f"NO. {data.change_no}".strip(), align=PP_ALIGN.CENTER, fit=True, font_rgb=sb2_rgb)
         self._center_text_box(sb2)
 
         group = self.shape("date_group")
         if hasattr(group, "shapes") and len(group.shapes) >= 1:
             group_text_shape = group.shapes[0]
-            group_rgb = self._get_shape_color_rgb(group_text_shape)
+            group_rgb = self._resolve_box_color_rgb(group)
             self.set_text_keep_style(group_text_shape, data.today_text, align=PP_ALIGN.CENTER, fit=True, font_rgb=group_rgb)
             self._center_text_box(group_text_shape)
 
         sb4 = self.shape("small_box_4")
-        sb4_rgb = self._get_shape_color_rgb(sb4)
+        sb4_rgb = self._resolve_box_color_rgb(sb4)
         self.set_text_keep_style(sb4, data.small_box_4_text, align=PP_ALIGN.CENTER, fit=True, font_rgb=sb4_rgb)
+        self._resize_box_width_for_single_line(sb4, data.small_box_4_text)
         self._center_text_box(sb4)
 
         # Main description
